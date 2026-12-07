@@ -52,8 +52,12 @@ data class ProfilesState(val profiles: List<Profile>, val activeId: String) {
     val active: Profile get() = profiles.firstOrNull { it.id == activeId } ?: profiles.first()
 }
 
+/** [DEFAULT] (old plain black) is legacy only: kept so saved configs still decode, migrated to [NIGHT_SKY] on load. */
 @Serializable
-enum class BackgroundType { DEFAULT, SOLID, GRADIENT, IMAGE, VIDEO }
+enum class BackgroundType { NIGHT_SKY, DEFAULT, SOLID, GRADIENT, IMAGE, VIDEO }
+
+/** OLED drift interval choices, in seconds. */
+val OledShiftIntervals = listOf(10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300)
 
 @Serializable
 enum class GradientStyle { VERTICAL, HORIZONTAL, CENTER, SQUARE, CIRCLE }
@@ -76,7 +80,7 @@ enum class DateStyle(val pattern: String) {
 /** Colours are stored as 0xAARRGGBB. */
 @Serializable
 data class BackgroundConfig(
-    val type: BackgroundType = BackgroundType.DEFAULT,
+    val type: BackgroundType = BackgroundType.NIGHT_SKY,
     val color: Long = 0xFF1E3A5F,
     val gradientStyle: GradientStyle = GradientStyle.VERTICAL,
     val gradientStart: Long = 0xFF1E3A5F,
@@ -87,6 +91,7 @@ data class BackgroundConfig(
     val blur: Int = 0,
     val opacity: Int = 100,
     val oledShift: Boolean = false,
+    val oledShiftSeconds: Int = 30,
 )
 
 @Serializable

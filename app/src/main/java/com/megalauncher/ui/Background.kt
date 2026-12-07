@@ -72,6 +72,7 @@ import com.megalauncher.data.DeviceMedia
 import com.megalauncher.data.GradientStyle
 import com.megalauncher.data.ImageScale
 import com.megalauncher.data.blurRadius
+import com.megalauncher.screensaver.NightSkyView
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -92,7 +93,7 @@ fun colorHex(color: Long): String = String.format("#%06X", color and 0xFFFFFF)
 
 val BackgroundType.label: String
     get() = when (this) {
-        BackgroundType.DEFAULT -> "Default (black)"
+        BackgroundType.NIGHT_SKY, BackgroundType.DEFAULT -> "MHz Night Sky"
         BackgroundType.SOLID -> "Solid colour"
         BackgroundType.GRADIENT -> "Gradient"
         BackgroundType.IMAGE -> "Image / GIF / WebP"
@@ -116,7 +117,7 @@ val ImageScale.label: String
 
 @Composable
 fun LauncherBackground(background: BackgroundConfig, repo: BackgroundRepository) {
-    val shift = if (background.oledShift) rememberBurnInShift() else null
+    val shift = if (background.oledShift) rememberBurnInShift(background.oledShiftSeconds) else null
     // Own layer: scrolling the UI on top doesn't redraw the background, and the OLED drift is a cheap transform.
     Box(
         Modifier
@@ -131,7 +132,10 @@ fun LauncherBackground(background: BackgroundConfig, repo: BackgroundRepository)
             },
     ) {
         when (background.type) {
-            BackgroundType.DEFAULT -> Box(Modifier.fillMaxSize().background(Color.Black))
+            BackgroundType.NIGHT_SKY, BackgroundType.DEFAULT -> AndroidView(
+                factory = { NightSkyView(it, showClock = false, use24Hour = true, showMoon = false) },
+                modifier = Modifier.fillMaxSize(),
+            )
             BackgroundType.SOLID -> SolidBackground(background)
             BackgroundType.GRADIENT -> {
                 val bitmap = remember(background.gradientStyle, background.gradientStart, background.gradientEnd) {
@@ -159,17 +163,19 @@ private fun SolidBackground(background: BackgroundConfig) {
 private const val OLED_SCALE = 1.08f
 private const val OLED_MAX_SHIFT = 0.03f
 
-/** Every 30 s, glides to the next point on a slow Lissajous path (fraction of screen size). */
+/** Every [intervalSeconds], glides to the next point on a slow Lissajous path (fraction of screen size). */
 @Composable
-private fun rememberBurnInShift(): State<Offset> {
+private fun rememberBurnInShift(intervalSeconds: Int): State<Offset> {
     val offset = remember { AnimatableValue(Offset.Zero, Offset.VectorConverter) }
-    LaunchedEffect(Unit) {
-        var step = 0
+    val step = remember { intArrayOf(0) }
+    LaunchedEffect(intervalSeconds) {
+        val glideMs = min(4_000, intervalSeconds * 1_000 / 2)
         while (true) {
-            delay(30_000)
-            step++
-            val target = Offset(sin(step * 0.7f) * OLED_MAX_SHIFT, cos(step * 0.9f) * OLED_MAX_SHIFT)
-            offset.animateTo(target, tween(durationMillis = 4_000, easing = LinearEasing))
+            delay(intervalSeconds * 1_000L)
+            step[0]++
+            val s = step[0]
+            val target = Offset(sin(s * 0.7f) * OLED_MAX_SHIFT, cos(s * 0.9f) * OLED_MAX_SHIFT)
+            offset.animateTo(target, tween(durationMillis = glideMs, easing = LinearEasing))
         }
     }
     return offset.asState()
@@ -344,19 +350,36 @@ fun ColorPickerDialog(title: String, current: Long, onPick: (Long) -> Unit, onDi
     }
 }
 
+/** [bundled]: the sample pictures shipped in the APK instead of the TV's own files. */
 @Composable
-fun DeviceMediaPickerDialog(repo: BackgroundRepository, video: Boolean, onPick: (Uri) -> Unit, onDismiss: () -> Unit) {
-    val items by produceState<List<DeviceMedia>?>(null, video) { value = repo.deviceMedia(video) }
+fun DeviceMediaPickerDialog(
+    repo: BackgroundRepository,
+    video: Boolean,
+    onPick: (Uri) -> Unit,
+    onDismiss: () -> Unit,
+    bundled: Boolean = false,
+) {
+    val items by produceState<List<DeviceMedia>?>(null, video, bundled) {
+        value = if (bundled) repo.bundledImages() else repo.deviceMedia(video)
+    }
     val first = remember { FocusRequester() }
     FullDialog(onDismiss) {
         Column(Modifier.fillMaxSize().padding(24.dp)) {
             Text(
-                if (video) "Choose background video" else "Choose background image",
+                when {
+                    bundled -> "Built-in pictures"
+                    video -> "Choose background video"
+                    else -> "Choose background image"
+                },
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                if (video) "MP4 and WebM videos play muted and loop" else "GIF and animated WebP files play as live backgrounds",
+                when {
+                    bundled -> "Sample pictures included with Mega Launcher"
+                    video -> "MP4 and WebM videos play muted and loop"
+                    else -> "GIF and animated WebP files play as live backgrounds"
+                },
                 fontSize = 13.sp,
                 color = LauncherColors.TextSecondary,
             )
@@ -365,7 +388,11 @@ fun DeviceMediaPickerDialog(repo: BackgroundRepository, video: Boolean, onPick: 
             when {
                 list == null -> Text("Loading…", fontSize = 16.sp, color = LauncherColors.TextSecondary)
                 list.isEmpty() -> Text(
-                    "Nothing found on this TV. Copy files to the Movies, Pictures or Download folder, or use a web link.",
+                    if (bundled) {
+                        "This build has no built-in pictures."
+                    } else {
+                        "Nothing found on this TV. Copy files to the Movies, Pictures or Download folder, or use a web link."
+                    },
                     fontSize = 16.sp,
                     color = LauncherColors.TextSecondary,
                 )

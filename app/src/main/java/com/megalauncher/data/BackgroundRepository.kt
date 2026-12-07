@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -66,7 +67,7 @@ class BackgroundRepository(private val context: Context) {
         val target = if (video) videoFile else imageFile
         val tmp = tempFile()
         try {
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open file")
+            val input = openStream(uri) ?: throw IOException("Cannot open file")
             input.use { Net.copyLimited(it, tmp, maxBytes(video)) }
             commit(tmp, video, target)
         } finally {
@@ -85,7 +86,30 @@ class BackgroundRepository(private val context: Context) {
         }
     }
 
-    private fun tempFile() = File(context.cacheDir, "background_import.tmp")
+    // Unique per import, so overlapping imports (e.g. a slow download and a gallery pick) can't clobber each other.
+    private fun tempFile(): File = File.createTempFile("background_import", ".tmp", context.cacheDir)
+
+    /** Pictures shipped inside the APK (app/src/main/assets/backgrounds); they need no storage permission. */
+    fun hasBundledImages(): Boolean = bundledNames().isNotEmpty()
+
+    suspend fun bundledImages(): List<DeviceMedia> = withContext(Dispatchers.IO) {
+        bundledNames().map { name ->
+            val uri = Uri.Builder().scheme("file").authority("").path("$ASSET_ROOT$BUNDLED_DIR/$name").build()
+            DeviceMedia(uri, name.substringBeforeLast('.'))
+        }
+    }
+
+    private fun bundledNames(): List<String> =
+        runCatching { context.assets.list(BUNDLED_DIR) }.getOrNull().orEmpty()
+            .filter { it.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS }
+            .sortedBy { it.lowercase() }
+
+    /** Path inside the APK's assets for file:///android_asset/… URIs, else null. */
+    private fun assetPath(uri: Uri): String? =
+        uri.path?.takeIf { uri.scheme == "file" && it.startsWith(ASSET_ROOT) }?.removePrefix(ASSET_ROOT)
+
+    private fun openStream(uri: Uri): InputStream? =
+        assetPath(uri)?.let { context.assets.open(it) } ?: context.contentResolver.openInputStream(uri)
 
     private fun maxBytes(video: Boolean) = if (video) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES
 
@@ -324,7 +348,8 @@ class BackgroundRepository(private val context: Context) {
     private fun sampledImage(uri: Uri, size: Int): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
-                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                val source = assetPath(uri)?.let { ImageDecoder.createSource(context.assets, it) }
+                    ?: ImageDecoder.createSource(context.contentResolver, uri)
                 return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     val scale = size.toFloat() / max(info.size.width, info.size.height)
                     if (scale < 1f) {
@@ -334,10 +359,10 @@ class BackgroundRepository(private val context: Context) {
             }
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        openStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= size && bounds.outHeight / (sample * 2) >= size) sample *= 2
-        return context.contentResolver.openInputStream(uri)?.use {
+        return openStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         }
     }
@@ -348,6 +373,8 @@ class BackgroundRepository(private val context: Context) {
         const val MAX_LISTED = 300
         const val SOFTWARE_MAX_W = 1920
         const val SOFTWARE_MAX_H = 1080
+        const val BUNDLED_DIR = "backgrounds"
+        const val ASSET_ROOT = "/android_asset/"
         // Largest disc radius computed directly; bigger blurs run on a proportionally smaller copy.
         const val MAX_WORK_RADIUS = 6f
         val SCAN_FOLDERS = listOf(

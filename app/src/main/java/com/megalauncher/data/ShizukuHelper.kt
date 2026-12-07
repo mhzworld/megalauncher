@@ -18,11 +18,10 @@ object ShizukuHelper {
         if (!installed) return ShizukuStatus.NOT_INSTALLED
         val running = runCatching { Shizuku.pingBinder() && !Shizuku.isPreV11() }.getOrDefault(false)
         if (!running) return ShizukuStatus.NOT_RUNNING
-        return if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-            ShizukuStatus.READY
-        } else {
-            ShizukuStatus.NEEDS_PERMISSION
-        }
+        // Throws if Shizuku stopped since the ping.
+        val granted = runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrNull()
+            ?: return ShizukuStatus.NOT_RUNNING
+        return if (granted) ShizukuStatus.READY else ShizukuStatus.NEEDS_PERMISSION
     }
 
     fun requestPermission() = Shizuku.requestPermission(REQUEST_CODE)

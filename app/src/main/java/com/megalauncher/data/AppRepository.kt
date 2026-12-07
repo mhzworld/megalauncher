@@ -39,11 +39,14 @@ data class ScreensaverInfo(val component: String, val label: String, val appName
 class AppRepository(private val context: Context) {
     private val pm = context.packageManager
 
-    // Sized for the screen density (720p ≈ 1.33x, 1080p 2x, 4K up to 4x), capped to keep RAM in check on 4K.
+    // Sized for the screen density (720p ≈ 1.33x, 1080p 2x, 4K up to 4x); capped to keep RAM in check
+    // unless 4K TV Optimized is on, which renders full 4x detail on true-4K interfaces.
     private val density = context.resources.displayMetrics.density
-    private val iconPx = (80 * density).roundToInt().coerceIn(96, 192)
-    private val bannerW = (192 * density).roundToInt().coerceIn(256, 480)
-    private val bannerH = bannerW * 9 / 16
+    @Volatile
+    private var uhd = false
+    private val iconPx get() = (80 * density).roundToInt().coerceIn(96, if (uhd) 320 else 192)
+    private val bannerW get() = (192 * density).roundToInt().coerceIn(256, if (uhd) 768 else 480)
+    private val bannerH get() = bannerW * 9 / 16
 
     // Banners are only shown in user rows, so they're decoded on demand and kept in a bounded cache.
     private val banners = object : LruCache<String, ImageBitmap>(BANNER_CACHE_BYTES) {
@@ -54,6 +57,17 @@ class AppRepository(private val context: Context) {
     /** Previous results, reused for packages that haven't been updated so icons aren't decoded again. */
     @Volatile
     private var known: Map<String, AppInfo> = emptyMap()
+
+    /** Switches icon/banner detail; drops the caches so the next [loadApps]/[banner] decode at the new size. */
+    fun setUhd(enabled: Boolean) {
+        uhd = enabled
+        synchronized(banners) {
+            banners.resize(if (enabled) UHD_BANNER_CACHE_BYTES else BANNER_CACHE_BYTES)
+            banners.evictAll()
+            noBanner.clear()
+        }
+        known = emptyMap()
+    }
 
     suspend fun loadApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val previous = known
@@ -179,5 +193,7 @@ class AppRepository(private val context: Context) {
 
     private companion object {
         const val BANNER_CACHE_BYTES = 8 * 1024 * 1024
+        // 768x432 banners are ~2.6x larger; keep about the same number of them cached.
+        const val UHD_BANNER_CACHE_BYTES = 20 * 1024 * 1024
     }
 }

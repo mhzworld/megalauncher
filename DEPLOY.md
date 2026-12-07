@@ -24,8 +24,9 @@ Source code: <https://github.com/mhzworld/megalauncher> (MIT License)
 | Item | Version |
 |---|---|
 | JDK | 17 or 21 (Android Studio's bundled JDK 21 works) |
-| Android SDK | Platform 35, Build-tools 35.0.0, Platform-tools |
-| Gradle | 8.11.1 (via the included wrapper – do **not** upgrade to Gradle 9 while using AGP 8.7.3) |
+| Android SDK | Platform 35, Build-tools 36.0.0, Platform-tools |
+| Gradle | 9.6.0 (via the included wrapper – required by Android Gradle Plugin 9.5.1) |
+| Android Studio | A version that supports **AGP 9.5** (check *Help → About*; older versions refuse to sync) |
 | Git | Any recent version (to clone the repository) |
 | TV | Google TV / Android TV 8.0 (API 26) or newer |
 
@@ -44,17 +45,23 @@ No Git? On the GitHub page choose **Code → Download ZIP** and extract it.
 
 To update an existing copy later: `git pull`.
 
+### Optional – bundle sample background pictures
+
+Copy image files (JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF, AVIF) into `app/src/main/assets/backgrounds/` before building. Every image in that folder is packed into the APK and offered on the TV under *Launcher settings → Background → Image / GIF / WebP → Built-in pictures*, next to the TV's own files. No code or Gradle change is needed; rebuild after adding or removing pictures. Prefer ~1920×1080 JPEG/WebP files – each one adds to the APK size.
+
 ### Option A – Android Studio
 
 1. Install [Android Studio](https://developer.android.com/studio) (includes the Android SDK and JDK).
 2. **File → Open** → select the cloned `megalauncher` folder.
 3. Wait for Gradle sync. If prompted to upgrade Gradle or the Android Gradle Plugin, choose **Don't remind me / Cancel**.
-4. **Build → Build App Bundle(s) / APK(s) → Build APK(s)**.
+4. **Build → Build App Bundle(s) / APK(s) → Build APK(s)** (or press **Run** to install straight onto a connected TV).
 5. Click **locate** in the notification. Output:
 
    ```
-   app/build/outputs/apk/debug/app-debug.apk
+   app/build/outputs/apk/release/app-release.apk
    ```
+
+> **Release only.** The project has no debug variant – every build is the optimised release build (R8 + resource shrinking), because debug builds of Compose apps are noticeably laggy on a TV. *Build Variants* therefore only lists `release`. The release APK is signed with your local debug key, so it installs directly. Breakpoint debugging isn't available; use `adb logcat` for logs and crashes.
 
 ### Option B – Command line
 
@@ -68,7 +75,7 @@ To update an existing copy later: `git pull`.
 
    ```powershell
    $sdk = "$env:LOCALAPPDATA\Android\Sdk"
-   & "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+   & "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" "platform-tools" "platforms;android-35" "build-tools;36.0.0"
    & "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" --licenses
    ```
 
@@ -78,23 +85,15 @@ To update an existing copy later: `git pull`.
    sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
    ```
 
-4. Build the debug APK:
+4. Build the release APK:
 
    ```powershell
-   .\gradlew.bat assembleDebug
+   .\gradlew.bat assembleRelease
    ```
 
-   Output: `app\build\outputs\apk\debug\app-debug.apk`
+   Output: `app\build\outputs\apk\release\app-release.apk`
 
-On macOS / Linux use `./gradlew assembleDebug` and `sdk.dir=/path/to/Android/sdk`.
-
-> **Use a release build on the TV.** Debug builds of Compose apps are noticeably laggy. The release build is optimised with R8 and is signed with your local debug key, so it installs directly:
->
-> ```powershell
-> .\gradlew.bat assembleRelease
-> ```
->
-> Output: `app\build\outputs\apk\release\app-release.apk`. In Android Studio choose **Build → Select Build Variant → release** before Run/Build.
+On macOS / Linux use `./gradlew assembleRelease` and `sdk.dir=/path/to/Android/sdk`. (`assembleDebug` doesn't exist – the debug variant is disabled.)
 
 ### Signed release APK (own key)
 
@@ -134,7 +133,7 @@ The PC and TV must be on the same network.
 
 ```powershell
 adb connect <TV-IP>:5555
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
 - Accept the **Allow USB debugging?** prompt on the TV the first time.
@@ -191,10 +190,10 @@ adb shell appwidget grantbind --package com.megalauncher --user 0
 Get the latest source (`git pull`), build a new APK and install over the existing one (settings and profiles are kept):
 
 ```powershell
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
-Debug and release APKs are signed with different keys – switching between them requires uninstalling first (settings will be lost).
+Updates install over a previously installed debug build too, as long as both were signed with the same key (the default debug key on the same PC). If you switch to your own keystore, or build on a different PC, uninstall first (settings will be lost).
 
 ---
 
@@ -214,13 +213,19 @@ Reboot the TV afterwards.
 
 | Problem | Fix |
 |---|---|
-| Gradle sync fails with a Gradle 9 error | Make sure `gradle/wrapper/gradle-wrapper.properties` points to `gradle-8.11.1-bin.zip`. |
+| Gradle sync fails with "requires Gradle 9.6.0" or similar | Make sure `gradle/wrapper/gradle-wrapper.properties` points to `gradle-9.6.0-bin.zip`, and in Android Studio set *Settings → Build Tools → Gradle → Distribution* to the wrapper. |
+| "This version of Android Studio cannot open this project" / AGP 9.5.1 not supported | Update Android Studio to a version that supports AGP 9.5. |
+| `The 'org.jetbrains.kotlin.android' plugin is no longer required` | AGP 9 compiles Kotlin itself – remove `org.jetbrains.kotlin.android` from the build files (it was removed in 0.2.0). |
 | `SDK location not found` | Create `local.properties` with `sdk.dir=...` (see step 2). |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | An APK with a different signing key is installed. Run `adb uninstall com.megalauncher` and install again. |
+| `Task 'assembleDebug' not found` / no `debug` in *Build Variants* | Expected – the project is release-only. Use `assembleRelease` (or just **Run** / **Build APK(s)** in Android Studio). |
+| Release build fails with R8 / "Missing class" errors | Add a keep rule to `app/proguard-rules.pro` for the class named in the error and rebuild. |
 | Home button still opens Google TV | Disable the stock launcher (step 5) and reboot. |
 | `adb connect` fails | Check the IP, that debugging is enabled, and that the TV and PC are on the same network. |
 | Weather shows "Weather unavailable" | Check the weather.com API key, or clear it to use Open-Meteo. |
 | Prayer times don't load | Check internet access to `www.e-solat.gov.my`, then use *Refresh prayer times now* in settings. |
+| "4K TV Optimized" makes no visible difference | *Launcher settings → Display* shows `interface 1920×1080`: the TV draws apps at 1080p and upscales them (common on Google TV devices), so no app can be sharper. Turn the option off to save RAM. Check with `adb shell wm size` (`3840x2160` = true 4K interface). |
 | "Browse images" shows nothing | Copy images to the TV's *Pictures* or *Download* folder and allow the storage permission. |
+| "Built-in pictures" option is missing | The APK was built with no images in `app/src/main/assets/backgrounds/`. Add image files there (not in a sub-folder; names starting with `.` or `_` are ignored) and rebuild. |
 | No system file picker | Many Google TV devices don't include one – use *Browse images on this TV* or a web link. |
 | Video background doesn't play | A message explains why (e.g. the TV can't decode the format). Use an **H.264 MP4 at 1080p** – the most widely supported format; 4K, HEVC 10-bit or AV1 videos only play on TVs whose decoder supports them. |

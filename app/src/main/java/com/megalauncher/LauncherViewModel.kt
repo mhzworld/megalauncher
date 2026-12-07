@@ -91,7 +91,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         backgroundRepo.profileId = activeId
+        appRepo.setUhd(store.uhdOptimized)
     }
+
+    private val _uhdOptimized = MutableStateFlow(store.uhdOptimized)
+    /** 4K TV Optimized: full-detail app icons and banners (device-wide). */
+    val uhdOptimized: StateFlow<Boolean> = _uhdOptimized.asStateFlow()
 
     private val _config = MutableStateFlow(store.load(activeId) ?: LauncherConfig())
     val config: StateFlow<LauncherConfig> = _config.asStateFlow()
@@ -134,6 +139,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private var prayerJob: Job? = null
     private var reloadJob: Job? = null
     private var lastWeatherAttempt = 0L
+    // True between onStart/onStop; background refreshes are skipped while another app is in front.
+    private var visible = false
     // Location/API key used for the weather currently shown, to skip redundant refreshes.
     private var weatherSettingsKey: String? = null
     private var prayerSettingsKey: String? = null
@@ -153,7 +160,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 _online.value = true
                 delay(1_500)
-                refreshAll()
+                if (visible) refreshAll()
             }
         }
 
@@ -235,6 +242,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cachedBanner(pkg: String) = appRepo.cachedBanner(pkg)
+
+    /** Re-decodes every icon and banner at the new detail level; the UI recreates itself afterwards. */
+    fun setUhdOptimized(enabled: Boolean) {
+        if (enabled == _uhdOptimized.value) return
+        store.uhdOptimized = enabled
+        _uhdOptimized.value = enabled
+        appRepo.setUhd(enabled)
+        reloadApps()
+    }
 
     suspend fun banner(pkg: String) = appRepo.banner(pkg)
 
@@ -583,17 +599,24 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun importBackground(video: Boolean, block: suspend () -> Unit) {
         val kind = if (video) "video" else "image"
+        // The file goes to the profile active now, so its config must be updated even if the user switches meanwhile.
+        val profileId = activeId
         viewModelScope.launch {
             toast("Loading $kind…")
             try {
                 block()
                 val version = System.currentTimeMillis()
-                setBackground {
+                val apply: (BackgroundConfig) -> BackgroundConfig = {
                     if (video) {
                         it.copy(type = BackgroundType.VIDEO, videoVersion = version)
                     } else {
                         it.copy(type = BackgroundType.IMAGE, imageVersion = version)
                     }
+                }
+                if (activeId == profileId) {
+                    setBackground(apply)
+                } else {
+                    store.load(profileId)?.let { store.save(profileId, it.copy(background = apply(it.background))) }
                 }
                 toast("Background updated")
             } catch (e: CancellationException) {
@@ -607,6 +630,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     // endregion
 
     // region Weather & prayer (cache first, refresh from network when stale and online)
+
+    /** Called from onStart/onStop; becoming visible refreshes anything that went stale meanwhile. */
+    fun setVisible(isVisible: Boolean) {
+        visible = isVisible
+        if (isVisible) {
+            _now.value = System.currentTimeMillis()
+            refreshAll()
+        }
+    }
 
     fun refreshAll(force: Boolean = false) {
         refreshWeather(force)
@@ -702,12 +734,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 val today = LocalDate.now()
                 if (today != date) {
                     date = today
-                    refreshPrayer()
+                    if (visible) refreshPrayer()
                 }
                 val nowMs = System.currentTimeMillis()
                 val fetchedAt = _weather.value.data?.fetchedAt ?: 0L
                 val interval = _config.value.weatherRefreshMinutes * 60_000L
-                if (interval > 0 && _online.value && nowMs - fetchedAt > interval && nowMs - lastWeatherAttempt > WEATHER_RETRY_MS) {
+                if (visible && interval > 0 && _online.value && nowMs - fetchedAt > interval && nowMs - lastWeatherAttempt > WEATHER_RETRY_MS) {
                     refreshWeather()
                 }
             }
