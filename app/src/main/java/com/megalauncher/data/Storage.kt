@@ -20,6 +20,12 @@ class ConfigStore(context: Context) {
 
     fun load(profileId: String): LauncherConfig? = prefs.getString(key(profileId), null)?.let {
         runCatching { AppJson.decodeFromString<LauncherConfig>(it) }.getOrNull()
+    }?.let { config ->
+        if (config.background.type == BackgroundType.DEFAULT) {
+            config.copy(background = config.background.copy(type = BackgroundType.NIGHT_SKY))
+        } else {
+            config
+        }
     }
 
     fun save(profileId: String, config: LauncherConfig) {
@@ -31,6 +37,17 @@ class ConfigStore(context: Context) {
     }
 
     private fun key(profileId: String) = if (profileId == DEFAULT_PROFILE_ID) "config" else "config_$profileId"
+
+    /** Device-wide (not per profile): the screen is the same whoever is watching. */
+    var uhdOptimized: Boolean
+        get() = prefs.getBoolean(KEY_UHD, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_UHD, value).apply()
+        }
+
+    private companion object {
+        const val KEY_UHD = "uhd_optimized"
+    }
 }
 
 object FileCache {

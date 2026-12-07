@@ -1,11 +1,16 @@
 package com.megalauncher.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
+import android.view.Display
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +75,7 @@ import com.megalauncher.data.GadgetType
 import com.megalauncher.data.GradientStyle
 import com.megalauncher.data.ImageScale
 import com.megalauncher.data.LauncherConfig
+import com.megalauncher.data.OledShiftIntervals
 import com.megalauncher.data.Profile
 import com.megalauncher.data.ShizukuStatus
 import com.megalauncher.data.SystemGaugeKind
@@ -78,6 +84,8 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 @Composable
 fun LauncherApp(vm: LauncherViewModel) {
@@ -282,6 +290,7 @@ private enum class SettingsDialog {
     NAME, AVATAR, SWITCH_PROFILE, ADD_PROFILE, DELETE_PROFILE, DATE_FORMAT, WEATHER_REFRESH,
     CITY, API_KEY, ZONE, SCREENSAVER, SCREENSAVER_TIMEOUT, SHIZUKU_INSTALL, SHIZUKU_START, WORLD_CLOCK_1, WORLD_CLOCK_2,
     BG_TYPE, BG_COLOR, BG_GRADIENT_STYLE, BG_GRADIENT_START, BG_GRADIENT_END, BG_MEDIA_SOURCE, BG_MEDIA_URL, BG_GALLERY,
+    BG_BUNDLED, UHD_CONFIRM,
 }
 
 @Composable
@@ -316,6 +325,9 @@ fun SettingsScreen(vm: LauncherViewModel) {
         else -> Manifest.permission.READ_MEDIA_IMAGES
     }
     val screensaverLabel = remember(config.screensaver) { vm.screensaverLabel(config.screensaver) }
+    val hasBundledImages = remember { vm.backgroundRepo.hasBundledImages() }
+    val uhdOptimized by vm.uhdOptimized.collectAsStateWithLifecycle()
+    val screenInfo = remember { describeScreen(context) }
 
     LaunchedEffect(Unit) {
         vm.refreshPermissions()
@@ -389,11 +401,27 @@ fun SettingsScreen(vm: LauncherViewModel) {
             SettingRow("Refresh prayer times now", "Cached for 1 month") { vm.refreshPrayer(force = true) }
         }
 
+        SectionTitle("Display")
+        SettingSwitch("4K TV Optimized (May use 2-3x more RAM)", uhdOptimized) { enabled ->
+            if (enabled) {
+                dialog = SettingsDialog.UHD_CONFIRM
+            } else {
+                vm.setUhdOptimized(false)
+                context.findActivity()?.recreate()
+            }
+        }
+        Text(
+            "Screen: $screenInfo",
+            fontSize = 13.sp,
+            color = LauncherColors.TextSecondary,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+
         SectionTitle("Background")
         val bg = config.background
         SettingRow("Background", bg.type.label) { dialog = SettingsDialog.BG_TYPE }
         when (bg.type) {
-            BackgroundType.DEFAULT -> Unit
+            BackgroundType.NIGHT_SKY, BackgroundType.DEFAULT -> Unit
             BackgroundType.SOLID -> SettingRow("Colour", colorHex(bg.color), swatch = Color(bg.color)) {
                 dialog = SettingsDialog.BG_COLOR
             }
@@ -437,6 +465,18 @@ fun SettingsScreen(vm: LauncherViewModel) {
         }
         SettingSwitch("OLED TV – slowly move background (burn-in protection)", bg.oledShift) { enabled ->
             vm.setBackground { it.copy(oledShift = enabled) }
+        }
+        if (bg.oledShift) {
+            fun stepDrift(delta: Int) = vm.setBackground { b ->
+                val i = OledShiftIntervals.indexOfFirst { it >= b.oledShiftSeconds }.let { if (it < 0) OledShiftIntervals.lastIndex else it }
+                b.copy(oledShiftSeconds = OledShiftIntervals[(i + delta).coerceIn(0, OledShiftIntervals.lastIndex)])
+            }
+            SettingStepper(
+                "Move background every",
+                driftLabel(bg.oledShiftSeconds),
+                onDecrease = { stepDrift(-1) },
+                onIncrease = { stepDrift(1) },
+            )
         }
 
         SectionTitle("World clock")
@@ -602,7 +642,7 @@ fun SettingsScreen(vm: LauncherViewModel) {
         SettingsDialog.BG_TYPE -> ActionMenu(
             title = "Background",
             onDismiss = { dialog = null },
-            actions = BackgroundType.entries.map { type ->
+            actions = BackgroundType.entries.filter { it != BackgroundType.DEFAULT }.map { type ->
                 MenuAction(type.label) {
                     val needsMedia = (type == BackgroundType.IMAGE && !vm.backgroundRepo.hasImage) ||
                         (type == BackgroundType.VIDEO && !vm.backgroundRepo.hasVideo)
@@ -635,25 +675,28 @@ fun SettingsScreen(vm: LauncherViewModel) {
         SettingsDialog.BG_MEDIA_SOURCE -> ActionMenu(
             title = if (mediaIsVideo) "Background video" else "Background image",
             onDismiss = { dialog = null },
-            actions = listOf(
-                MenuAction(if (mediaIsVideo) "Browse videos on this TV" else "Browse images on this TV") {
+            actions = buildList {
+                if (!mediaIsVideo && hasBundledImages) {
+                    add(MenuAction("Built-in pictures") { dialog = SettingsDialog.BG_BUNDLED })
+                }
+                add(MenuAction(if (mediaIsVideo) "Browse videos on this TV" else "Browse images on this TV") {
                     pickingAvatar = false
                     if (ContextCompat.checkSelfPermission(context, mediaPermission) == PackageManager.PERMISSION_GRANTED) {
                         dialog = SettingsDialog.BG_GALLERY
                     } else {
                         requestMediaPermission.launch(mediaPermission)
                     }
-                },
-                MenuAction("Use system file picker") {
+                })
+                add(MenuAction("Use system file picker") {
                     pickingAvatar = false
                     try {
                         pickMedia.launch(if (mediaIsVideo) "video/*" else "image/*")
                     } catch (e: ActivityNotFoundException) {
                         vm.toast("No file picker on this TV – use \"Browse\" instead")
                     }
-                },
-                MenuAction("Download from web link (https)") { dialog = SettingsDialog.BG_MEDIA_URL },
-            ),
+                })
+                add(MenuAction("Download from web link (https)") { dialog = SettingsDialog.BG_MEDIA_URL })
+            },
         )
         SettingsDialog.BG_MEDIA_URL -> TextInputDialog(
             title = if (mediaIsVideo) "Video link (MP4 / WebM)" else "Image or GIF link",
@@ -666,6 +709,27 @@ fun SettingsScreen(vm: LauncherViewModel) {
             repo = vm.backgroundRepo,
             video = mediaIsVideo,
             onPick = { if (pickingAvatar) vm.importAvatar(it) else vm.importBackgroundFromUri(it, mediaIsVideo) },
+            onDismiss = { dialog = null },
+        )
+        SettingsDialog.BG_BUNDLED -> DeviceMediaPickerDialog(
+            repo = vm.backgroundRepo,
+            video = false,
+            onPick = { vm.importBackgroundFromUri(it, video = false) },
+            onDismiss = { dialog = null },
+            bundled = true,
+        )
+        SettingsDialog.UHD_CONFIRM -> InfoDialog(
+            title = "Turn on 4K TV Optimized?",
+            message = "App icons and banners are drawn with full 4K detail. They use about 2–3× more memory, " +
+                "which can make a TV with little RAM slower or close other apps in the background. " +
+                "It only looks sharper when the TV draws its interface at 4K (Screen: $screenInfo); " +
+                "if the interface is 1920×1080 the TV upscales it and nothing changes. " +
+                "The launcher reloads its layout now. You can turn it off again at any time.",
+            actionLabel = "Turn on and reload",
+            onAction = {
+                vm.setUhdOptimized(true)
+                context.findActivity()?.recreate()
+            },
             onDismiss = { dialog = null },
         )
         SettingsDialog.WORLD_CLOCK_1, SettingsDialog.WORLD_CLOCK_2 -> {
@@ -715,6 +779,23 @@ fun SettingsScreen(vm: LauncherViewModel) {
 }
 
 private const val PROJECT_URL = "https://github.com/mhzworld/megalauncher"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** e.g. "interface 1920×1080 (upscaled by the TV to 3840×2160)" – the app can only be as sharp as the interface. */
+private fun describeScreen(context: Context): String {
+    val m = context.resources.displayMetrics
+    val ui = "${max(m.widthPixels, m.heightPixels)}×${min(m.widthPixels, m.heightPixels)}"
+    val mode = runCatching {
+        context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.mode
+    }.getOrNull()
+    val output = mode?.let { "${max(it.physicalWidth, it.physicalHeight)}×${min(it.physicalWidth, it.physicalHeight)}" }
+    return if (output == null || output == ui) "interface $ui" else "interface $ui (upscaled by the TV to $output)"
+}
 
 private val WEATHER_REFRESH_OPTIONS = listOf(15, 30, 60, 120, 180, 360, 0)
 
@@ -771,6 +852,12 @@ internal fun SettingStepper(
             Text("◀   $value   ▶", fontSize = 14.sp, color = LocalContentColor.current.copy(alpha = 0.7f))
         }
     }
+}
+
+private fun driftLabel(seconds: Int): String = when {
+    seconds < 60 -> "$seconds seconds"
+    seconds % 60 == 0 -> if (seconds == 60) "1 minute" else "${seconds / 60} minutes"
+    else -> "${seconds / 60} min ${seconds % 60} s"
 }
 
 @Composable

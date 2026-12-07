@@ -40,10 +40,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.widgetHost.startListening()
-        vm.refreshAll()
+        vm.setVisible(true)
     }
 
     override fun onStop() {
+        vm.setVisible(false)
         vm.widgetHost.stopListening()
         super.onStop()
     }

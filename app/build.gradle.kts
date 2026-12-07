@@ -1,8 +1,5 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
@@ -16,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // App version: bump versionName for each release and versionCode (+1) for every APK you install as an update.
-        versionCode = 1
-        versionName = "0.1.1"
+        versionCode = 6
+        versionName = "0.3.0"
     }
 
     buildTypes {
@@ -42,9 +39,14 @@ android {
     }
 }
 
+// Only the optimised release variant exists, so Android Studio and `gradlew assemble` always build release.
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { it.enable = false }
+}
+
 kotlin {
+    // jvmTarget follows compileOptions.targetCompatibility (17) with built-in Kotlin.
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
         freeCompilerArgs.addAll(
             "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
@@ -67,7 +69,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.tv:tv-material:1.0.0")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     implementation("dev.rikka.shizuku:api:13.1.5")

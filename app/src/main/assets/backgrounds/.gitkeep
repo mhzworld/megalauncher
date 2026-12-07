@@ -1,0 +1,5 @@
+# Drop sample background pictures in this folder (JPEG, PNG, WebP, GIF, BMP, HEIC/HEIF, AVIF).
+# Every image here is packed into the APK and offered in Launcher settings → Background →
+# Image / GIF / WebP → "Built-in pictures". The file name (without extension) is shown as its label.
+# Keep them reasonably small (e.g. 1920×1080 JPEG/WebP): every file adds to the APK size.
+# This file starts with a dot, so the build ignores it and it is not bundled.

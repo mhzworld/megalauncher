@@ -26,8 +26,14 @@ import kotlin.random.Random
  * "MHz Night Sky": twinkling stars drifting in parallax layers, a slowly travelling moon and the
  * occasional shooting star on black. Everything keeps moving, so nothing burns into OLED panels.
  * With [showClock], a digital clock with seconds moves to a random spot every 30 seconds.
+ * Without [showMoon] (home-screen background) only stars and shooting stars are drawn.
  */
-class NightSkyView(context: Context, private val showClock: Boolean, private val use24Hour: Boolean) : View(context) {
+class NightSkyView(
+    context: Context,
+    private val showClock: Boolean,
+    private val use24Hour: Boolean,
+    private val showMoon: Boolean = true,
+) : View(context) {
 
     private class Star(
         var x: Float,
@@ -112,13 +118,15 @@ class NightSkyView(context: Context, private val showClock: Boolean, private val
             )
         }
         moonRadius = h * 0.065f
-        glowPaint.shader = RadialGradient(
-            0f, 0f, moonRadius * GLOW_SCALE,
-            intArrayOf(0x38FFF2CC, 0x12FFF2CC, 0x00FFF2CC),
-            floatArrayOf(0f, 0.4f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        resetMoon(initial = true)
+        if (showMoon) {
+            glowPaint.shader = RadialGradient(
+                0f, 0f, moonRadius * GLOW_SCALE,
+                intArrayOf(0x38FFF2CC, 0x12FFF2CC, 0x00FFF2CC),
+                floatArrayOf(0f, 0.4f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            resetMoon(initial = true)
+        }
         clockPaint.textSize = h * 0.13f
         datePaint.textSize = h * 0.04f
         moveClock()
@@ -167,9 +175,11 @@ class NightSkyView(context: Context, private val showClock: Boolean, private val
             if (s.y < -margin) s.y += h + 2 * margin else if (s.y > h + margin) s.y -= h + 2 * margin
         }
 
-        moonX -= 7f * density * dt
-        moonY = moonBaseY + sin(time * 0.04f) * h * 0.04f
-        if (moonX < -moonRadius * GLOW_SCALE) resetMoon(initial = false)
+        if (showMoon) {
+            moonX -= 7f * density * dt
+            moonY = moonBaseY + sin(time * 0.04f) * h * 0.04f
+            if (moonX < -moonRadius * GLOW_SCALE) resetMoon(initial = false)
+        }
 
         nextMeteorIn -= dt
         if (meteor == null && nextMeteorIn <= 0f) {
@@ -205,7 +215,7 @@ class NightSkyView(context: Context, private val showClock: Boolean, private val
         canvas.drawColor(Color.BLACK)
         val fade = min(1f, time / 1.5f)
         drawStars(canvas, fade)
-        drawMoon(canvas, fade)
+        if (showMoon) drawMoon(canvas, fade)
         drawMeteor(canvas)
         if (showClock) drawClock(canvas, fade)
 
